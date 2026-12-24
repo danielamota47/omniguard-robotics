@@ -1,16 +1,16 @@
 """
 search.py - Algoritmos de procura sobre o grafo.
-Tarefas 3 e 4: procura não informada (DFS, BFS, UCS) e informada (Greedy, A*).
 """
 
 from __future__ import annotations
 import heapq
+import math
 import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
-from graph import Grafo
+from .graph import Grafo, TipoNo
 
 @dataclass
 class Resultado:
@@ -34,6 +34,33 @@ def h_zero(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
 def h_euclidiana(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
     #admissível e consistente porque custo da aresta = distância euclidiana
     return min(g.distancia_euclidiana(n, o) for o in objetivos)
+
+#heurística própria: combina distância com a penalização por portas/barreiras fechadas
+def h_bloqueios(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
+    estimativa = h_euclidiana(g, n, objetivos)
+    bloqueios = [
+        no.posicao
+        for no in g.nos()
+        if no.tipo in {TipoNo.PORTA, TipoNo.BARREIRA} and not no.aberto
+    ]
+
+    #penaliza nós que ficam próximos de obstáculos fechados
+    if bloqueios:
+        x, y = g.no(n).posicao
+        distancia_bloqueio = min(math.hypot(x - bx, y - by) for bx, by in bloqueios)
+        if distancia_bloqueio < 3:
+            estimativa += (3 - distancia_bloqueio) * 2
+    return estimativa
+
+#heurística própria: combinação entre a distância ao objetivo e a distância à saída mais próxima
+#vai ser usada como prioridade estratégica pelos drones 
+def h_rota_de_fuga(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
+    saidas = frozenset(no.id for no in g.nos_do_tipo(TipoNo.SAIDA))
+    distancia_objetivo = h_euclidiana(g, n, objetivos)
+    if saidas:
+        distancia_saida = min(g.distancia_euclidiana(n, saida) for saida in saidas)
+        return 0.6 * distancia_objetivo + 0.4 * distancia_saida
+    return distancia_objetivo
 
 #Auxiliares
 def _reconstruir(pais: dict[str, str | None], no: str) -> list[str]:
@@ -212,7 +239,7 @@ def a_estrela(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = 
     return _falhou(expandidos, t0)
 
 if __name__ == "__main__":
-    from graph import criar_grafo
+    from .graph import criar_grafo
 
     g = criar_grafo()
     obj = frozenset({"S1"})
