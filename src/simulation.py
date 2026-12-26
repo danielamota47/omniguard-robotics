@@ -5,7 +5,7 @@ simulation.py: Simulação da interceção em ambiente por procura.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import math
+import heapq
 import random
 from collections import defaultdict
 
@@ -19,10 +19,12 @@ from .graph import (
 )
 from .search import (
     a_estrela,
+    h_euclidiana,
     ucs,
-    h_bloqueios,
-    h_rota_de_fuga,
 )
+
+ENERGIA_CARREGADA_POR_PASSO = 5.0
+RESERVA_AUTONOMIA_ATE_RECARGA = 10.0
 
 @dataclass
 class ResultadoSimulacao:
@@ -35,11 +37,21 @@ class ResultadoSimulacao:
     recargas: int
     capturas_por_perfil: dict[str, int] = field(default_factory=dict)
     fugas: int = 0
+    energia_recarregada: float = 0.0
+    drones_sem_energia: int = 0
 
 class Coordenador:
-    def __init__(self, g: Grafo, drones: list[Drone]) -> None:
+    def __init__(
+        self,
+        g: Grafo,
+        drones: list[Drone],
+        estrategia: str = "preditiva",
+    ) -> None:
+        if estrategia not in {"preditiva", "reativa"}:
+            raise ValueError(f"Estratégia de coordenação desconhecida: {estrategia}")
         self.g = g
         self.drones = drones
+        self.estrategia = estrategia
         self.alocacoes: dict[str, str] = {}
 
     def previsao(self, intruso: Intruso) -> str | None:
@@ -71,7 +83,11 @@ class Coordenador:
         for intruso in intrusos_detectados:
             if intruso.capturado:
                 continue
-            alvo_previsao = self.previsao(intruso)
+            alvo_previsao = (
+                self.previsao(intruso)
+                if self.estrategia == "preditiva"
+                else intruso.localizacao
+            )
             if alvo_previsao is None:
                 alvo_previsao = intruso.localizacao
 
@@ -81,7 +97,7 @@ class Coordenador:
                     self.g,
                     drone.localizacao,
                     frozenset({alvo_previsao}),
-                    h=h_rota_de_fuga,
+                    h=h_euclidiana,
                 )
                 if r.encontrado:
                     custo = r.custo / max(drone.velocidade, 0.1)
@@ -105,7 +121,7 @@ class Coordenador:
                     self.g,
                     drone.localizacao,
                     frozenset({s}),
-                    h=h_bloqueios,
+                    h=h_euclidiana,
                 ).custo,
             )
             drone.destino = melhor_saida
@@ -120,10 +136,15 @@ class Simulacao:
         intrusos: list[Intruso] | None = None,
         seed: int = 1,
         cenario: str = "classico",
+        estrategia_coordenacao: str = "preditiva",
+        reserva_autonomia: float = RESERVA_AUTONOMIA_ATE_RECARGA,
     ) -> None:
         if cenario not in {"classico", "complexo"}:
             raise ValueError(f"Cenário desconhecido: {cenario}")
+        if reserva_autonomia < 0:
+            raise ValueError("A reserva de autonomia não pode ser negativa.")
         self.cenario = cenario
+        self.reserva_autonomia = reserva_autonomia
         self.g = g or (
             criar_grafo_complexo() if cenario == "complexo" else criar_grafo()
         )
@@ -170,12 +191,21 @@ class Simulacao:
                 7: [Intruso("I5", "C10", PerfilIntruso.RECOLHEDOR, velocidade=1.2)],
                 14: [Intruso("I6", "C3", PerfilIntruso.ESTRATEGICO, velocidade=1.7)],
             }
-        self.coordenador = Coordenador(self.g, self.drones)
-        self._rng = random.Random(seed)
+        self.coordenador = Coordenador(
+            self.g,
+            self.drones,
+            estrategia=estrategia_coordenacao,
+        )
+        # Separar os geradores evita que adicionar/remover um drone altere a
+        # sequência aleatória usada pelos intrusos nas experiências.
+        self._rng_intrusos = random.Random(seed)
+        self._rng_drones = random.Random(seed ^ 0x9E3779B9)
         self.passos = 0
         self.capturas = 0
         self.bens_recolhidos = 0
         self.recargas = 0
+        self.energia_recarregada = 0.0
+        self._drones_sem_energia: set[str] = set()
         self.distancia_percorrida = 0.0
         self.capturas_por_perfil: dict[str, int] = {
             perfil.value: 0 for perfil in PerfilIntruso
@@ -332,42 +362,76 @@ class Simulacao:
                 detetados.append(intruso)
         return detetados
 
-    def _rota_a_recarga(self, drone: Drone) -> tuple[str, float] | None:
-        melhor: tuple[str, float] | None = None
+    def _rota_a_recarga(
+        self, drone: Drone
+    ) -> tuple[str, float, list[str]] | None:
+        """Escolhe uma estação alcançável pela rota de menor consumo.
+
+        O peso de cada aresta é o mesmo consumo que _mover_drone aplica ao
+        atravessá-la. Assim, a rota usada para verificar autonomia é também a
+        rota colocada em execução pelo drone.
+        """
+        inicio = drone.localizacao
+        distancias = {inicio: 0.0}
+        pais: dict[str, str | None] = {inicio: None}
+        fronteira: list[tuple[float, str]] = [(0.0, inicio)]
+
+        while fronteira:
+            energia_atual, atual = heapq.heappop(fronteira)
+            if energia_atual != distancias.get(atual):
+                continue
+            for vizinho, custo_aresta in self.g.vizinhos(atual):
+                consumo = max(
+                    0.5,
+                    tempo_travessia(custo_aresta, drone.velocidade)
+                    * drone.custo_operacional,
+                )
+                energia_nova = energia_atual + consumo
+                if energia_nova < distancias.get(vizinho, float("inf")):
+                    distancias[vizinho] = energia_nova
+                    pais[vizinho] = atual
+                    heapq.heappush(fronteira, (energia_nova, vizinho))
+
+        melhor: tuple[str, float, list[str]] | None = None
         for estacao in self.g.nos_do_tipo(TipoNo.RECARGA):
-            if not estacao.disponivel:
+            energia = distancias.get(estacao.id)
+            if not estacao.disponivel or energia is None:
                 continue
-            resultado = ucs(
-                self.g,
-                drone.localizacao,
-                frozenset({estacao.id}),
-            )
-            if not resultado.encontrado:
+            # Não encaminhar um drone para uma estação que já não consegue
+            # alcançar com a autonomia que tem neste momento.
+            if energia > drone.autonomia:
                 continue
-            energia = sum(
-                tempo_travessia(
-                    self.g.custo_aresta(origem, destino) or 0.0,
-                    drone.velocidade,
-                )
-                * drone.custo_operacional
-                for origem, destino in zip(
-                    resultado.caminho, resultado.caminho[1:]
-                )
-            )
+            caminho = [estacao.id]
+            while caminho[-1] != inicio:
+                anterior = pais[caminho[-1]]
+                if anterior is None:
+                    caminho = []
+                    break
+                caminho.append(anterior)
+            if not caminho:
+                continue
+            caminho.reverse()
             if melhor is None or energia < melhor[1]:
-                melhor = (estacao.id, energia)
+                melhor = (estacao.id, energia, caminho)
         return melhor
+
+    def _carregar(self, drone: Drone) -> None:
+        autonomia_anterior = drone.autonomia
+        drone.autonomia = min(
+            drone.autonomia_maxima,
+            drone.autonomia + ENERGIA_CARREGADA_POR_PASSO,
+        )
+        self.energia_recarregada += drone.autonomia - autonomia_anterior
+        # Mantém a métrica antiga: conta cada passo em que houve carregamento.
+        self.recargas += 1
+        if drone.autonomia >= drone.autonomia_maxima:
+            drone.em_recarga = False
 
     def _mover_drone(self, drone: Drone) -> None:
         if drone.em_recarga:
             estacao = self.g.no(drone.localizacao)
             if estacao.tipo == TipoNo.RECARGA and estacao.disponivel:
-                drone.autonomia = min(
-                    drone.autonomia_maxima, drone.autonomia + 5.0
-                )
-                self.recargas += 1
-                if drone.autonomia >= drone.autonomia_maxima:
-                    drone.em_recarga = False
+                self._carregar(drone)
                 return
             drone.em_recarga = False
 
@@ -380,19 +444,25 @@ class Simulacao:
                 and drone.autonomia < drone.autonomia_maxima
             ):
                 drone.em_recarga = True
-                drone.autonomia = min(
-                    drone.autonomia_maxima, drone.autonomia + 5.0
-                )
-                self.recargas += 1
+                self._carregar(drone)
                 return
 
         rota_recarga = self._rota_a_recarga(drone)
         if rota_recarga is not None:
-            estacao, energia = rota_recarga
-            if drone.autonomia <= energia + 10.0 and drone.localizacao != estacao:
+            estacao, energia, caminho_recarga = rota_recarga
+            if (
+                drone.autonomia <= energia + self.reserva_autonomia
+                and drone.localizacao != estacao
+            ):
                 drone.destino = estacao
+                drone.caminho = caminho_recarga
+                drone.versao_topologia = self.g.versao
 
-        if drone.autonomia <= 0 or drone.destino is None:
+        if drone.autonomia <= 0:
+            if self._rota_a_recarga(drone) is None:
+                self._drones_sem_energia.add(drone.id)
+            return
+        if drone.destino is None:
             return
 
         replanear = (
@@ -405,14 +475,16 @@ class Simulacao:
                 self.g,
                 drone.localizacao,
                 frozenset({drone.destino}),
-                h=h_bloqueios,
+                h=h_euclidiana,
             )
             drone.caminho = r.caminho if r.encontrado else []
             drone.versao_topologia = self.g.versao
 
         if len(drone.caminho) > 1:
-            passos = max(1, int(math.ceil(drone.velocidade)))
-            for _ in range(passos):
+            movimentos = int(drone.velocidade)
+            if self._rng_drones.random() < drone.velocidade - movimentos:
+                movimentos += 1
+            for _ in range(movimentos):
                 if len(drone.caminho) <= 1:
                     break
                 destino = drone.caminho[1]
@@ -426,6 +498,8 @@ class Simulacao:
                     * drone.custo_operacional,
                 )
                 if drone.autonomia < consumo:
+                    if self._rota_a_recarga(drone) is None:
+                        self._drones_sem_energia.add(drone.id)
                     drone.caminho = []
                     break
                 drone.localizacao = destino
@@ -466,7 +540,7 @@ class Simulacao:
         for intruso in self.intrusos:
             # Velocidade 1.5 significa 3 movimentos a cada 2 tempos.
             movimentos = int(intruso.velocidade)
-            if self._rng.random() < intruso.velocidade - movimentos:
+            if self._rng_intrusos.random() < intruso.velocidade - movimentos:
                 movimentos += 1
             for _ in range(movimentos):
                 self._mover_intruso(intruso)
@@ -496,6 +570,8 @@ class Simulacao:
             if self.passo():
                 break
 
+        # O custo modela operação por passo decorrido, mesmo quando um drone
+        # está parado. Esta definição é mantida para não impor outro modelo.
         custo = sum(
             drone.custo_operacional * self.passos
             for drone in self.drones
@@ -508,6 +584,8 @@ class Simulacao:
             custo_operacional=custo,
             distancia_percorrida=self.distancia_percorrida,
             recargas=self.recargas,
+            energia_recarregada=self.energia_recarregada,
+            drones_sem_energia=len(self._drones_sem_energia),
             capturas_por_perfil=self.capturas_por_perfil.copy(),
             fugas=self.fugas,
         )

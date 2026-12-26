@@ -10,7 +10,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
-from .graph import Grafo, TipoNo
+from .graph import Grafo
 
 @dataclass
 class Resultado:
@@ -35,32 +35,213 @@ def h_euclidiana(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
     #admissível e consistente porque custo da aresta = distância euclidiana
     return min(g.distancia_euclidiana(n, o) for o in objetivos)
 
-#heurística própria: combina distância com a penalização por portas/barreiras fechadas
-def h_bloqueios(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
-    estimativa = h_euclidiana(g, n, objetivos)
-    bloqueios = [
-        no.posicao
-        for no in g.nos()
-        if no.tipo in {TipoNo.PORTA, TipoNo.BARREIRA} and not no.aberto
-    ]
 
-    #penaliza nós que ficam próximos de obstáculos fechados
-    if bloqueios:
-        x, y = g.no(n).posicao
-        distancia_bloqueio = min(math.hypot(x - bx, y - by) for bx, by in bloqueios)
-        if distancia_bloqueio < 3:
-            estimativa += (3 - distancia_bloqueio) * 2
-    return estimativa
+def criar_h_alt(g: Grafo, marcos: tuple[str, ...]) -> Heuristica:
+    """Cria uma heurística ALT usando distâncias no grafo relaxado.
 
-#heurística própria: combinação entre a distância ao objetivo e a distância à saída mais próxima
-#vai ser usada como prioridade estratégica pelos drones 
-def h_rota_de_fuga(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
-    saidas = frozenset(no.id for no in g.nos_do_tipo(TipoNo.SAIDA))
-    distancia_objetivo = h_euclidiana(g, n, objetivos)
-    if saidas:
-        distancia_saida = min(g.distancia_euclidiana(n, saida) for saida in saidas)
-        return 0.6 * distancia_objetivo + 0.4 * distancia_saida
-    return distancia_objetivo
+    As distâncias são pré-calculadas com todas as arestas presentes,
+    independentemente de portas/barreiras estarem fechadas. Como esse grafo
+    relaxado só pode ter caminhos tão baratos ou mais baratos que o mapa
+    atual, os limites obtidos pela desigualdade triangular continuam
+    admissíveis quando o mapa fecha nós.
+    """
+    if not marcos:
+        raise ValueError("A heurística ALT precisa de pelo menos um marco.")
+    for marco in marcos:
+        g.no(marco)
+
+    adjacencias: dict[str, list[tuple[str, float]]] = {
+        no.id: [] for no in g.nos()
+    }
+    for origem, destino, custo in g.arestas():
+        adjacencias[origem].append((destino, custo))
+        adjacencias[destino].append((origem, custo))
+
+    distancias_por_marco: dict[str, dict[str, float]] = {}
+    for marco in marcos:
+        distancias = {marco: 0.0}
+        fronteira: list[tuple[float, str]] = [(0.0, marco)]
+        while fronteira:
+            custo_atual, atual = heapq.heappop(fronteira)
+            if custo_atual != distancias.get(atual):
+                continue
+            for vizinho, custo_aresta in adjacencias[atual]:
+                novo_custo = custo_atual + custo_aresta
+                if novo_custo < distancias.get(vizinho, float("inf")):
+                    distancias[vizinho] = novo_custo
+                    heapq.heappush(fronteira, (novo_custo, vizinho))
+        distancias_por_marco[marco] = distancias
+
+    def h_alt(
+        grafo: Grafo,
+        no: str,
+        objetivos: frozenset[str],
+    ) -> float:
+        if not objetivos:
+            return 0.0
+        limites_por_objetivo = []
+        for objetivo in objetivos:
+            limites = [
+                abs(distancias[objetivo] - distancias[no])
+                for distancias in distancias_por_marco.values()
+                if objetivo in distancias and no in distancias
+            ]
+            limites_por_objetivo.append(max(limites, default=0.0))
+        return min(limites_por_objetivo, default=0.0)
+
+    return h_alt
+
+
+def criar_h_relaxada(g: Grafo) -> Heuristica:
+    """Cria a heurística de distância exata no grafo com todos os nós abertos.
+
+    A distância no grafo relaxado é um limite inferior para a distância no
+    mapa atual, pois fechar portas/barreiras só remove caminhos. As distâncias
+    a cada objetivo são calculadas por Dijkstra e guardadas em cache.
+    """
+    adjacencias: dict[str, list[tuple[str, float]]] = {
+        no.id: [] for no in g.nos()
+    }
+    for origem, destino, custo in g.arestas():
+        adjacencias[origem].append((destino, custo))
+        adjacencias[destino].append((origem, custo))
+
+    cache: dict[str, dict[str, float]] = {}
+
+    def distancias_a(objetivo: str) -> dict[str, float]:
+        if objetivo in cache:
+            return cache[objetivo]
+        g.no(objetivo)  # valida o identificador antes de iniciar a procura
+        distancias = {objetivo: 0.0}
+        fronteira: list[tuple[float, str]] = [(0.0, objetivo)]
+        while fronteira:
+            custo_atual, atual = heapq.heappop(fronteira)
+            if custo_atual != distancias.get(atual):
+                continue
+            for vizinho, custo_aresta in adjacencias[atual]:
+                novo_custo = custo_atual + custo_aresta
+                if novo_custo < distancias.get(vizinho, float("inf")):
+                    distancias[vizinho] = novo_custo
+                    heapq.heappush(fronteira, (novo_custo, vizinho))
+        cache[objetivo] = distancias
+        return distancias
+
+    def h_relaxada(
+        grafo: Grafo,
+        no: str,
+        objetivos: frozenset[str],
+    ) -> float:
+        if not objetivos:
+            return 0.0
+        return min(
+            (distancias_a(objetivo).get(no, 0.0) for objetivo in objetivos),
+            default=0.0,
+        )
+
+    return h_relaxada
+
+
+def criar_h_zonas(g: Grafo, largura: float = 4.0) -> Heuristica:
+    """Limite inferior por zonas verticais e passagens entre zonas.
+
+    Dentro de cada zona, a distância é relaxada para a distância em linha
+    reta. Entre zonas só existem ligações efetivamente transitáveis. A
+    abstração é reconstruída quando muda a versão do grafo. Pressupõe que
+    nós, posições e custos das arestas permanecem fixos após a criação.
+    """
+    if largura <= 0:
+        raise ValueError("A largura da zona tem de ser positiva.")
+
+    versao = -1
+    zonas: dict[str, int] = {}
+    portais: dict[int, list[str]] = {}
+    adj: dict[str, list[tuple[str, float]]] = {}
+    cache: dict[str, dict[str, float]] = {}
+    escala = 1.0
+
+    def reconstruir() -> None:
+        nonlocal versao, zonas, portais, adj, cache, escala
+        zonas = {no.id: math.floor(no.posicao[0] / largura) for no in g.nos()}
+        arestas = list(g.arestas())
+        # Para mapas com custos inferiores à distância geométrica, reduzir
+        # a escala mantém a distância interna como limite inferior.
+        escala = min(
+            [1.0] + [
+                custo / distancia
+                for a, b, custo in arestas
+                if (distancia := g.distancia_euclidiana(a, b)) > 0
+            ]
+        )
+        conjuntos: dict[int, set[str]] = {}
+        cruzamentos = []
+        for a, b, custo in arestas:
+            if zonas[a] == zonas[b] or not (g.transitavel(a) and g.transitavel(b)):
+                continue
+            conjuntos.setdefault(zonas[a], set()).add(a)
+            conjuntos.setdefault(zonas[b], set()).add(b)
+            cruzamentos.append((a, b, custo))
+        portais = {zona: sorted(nos) for zona, nos in conjuntos.items()}
+        adj = {no: [] for nos in portais.values() for no in nos}
+
+        def ligar(a: str, b: str, custo: float) -> None:
+            adj[a].append((b, custo))
+            adj[b].append((a, custo))
+
+        for a, b, custo in cruzamentos:
+            ligar(a, b, custo)
+        for nos in portais.values():
+            for i, a in enumerate(nos):
+                for b in nos[i + 1:]:
+                    ligar(a, b, escala * g.distancia_euclidiana(a, b))
+        cache = {}
+        versao = g.versao
+
+    def distancias_portais(objetivo: str) -> dict[str, float]:
+        if objetivo in cache:
+            return cache[objetivo]
+        # O objetivo liga-se virtualmente aos portais da sua zona.
+        dist = {
+            p: escala * g.distancia_euclidiana(objetivo, p)
+            for p in portais.get(zonas[objetivo], [])
+        }
+        fila = [(custo, p) for p, custo in dist.items()]
+        heapq.heapify(fila)
+        while fila:
+            custo, atual = heapq.heappop(fila)
+            if custo != dist.get(atual):
+                continue
+            for vizinho, peso in adj[atual]:
+                novo = custo + peso
+                if novo < dist.get(vizinho, float("inf")):
+                    dist[vizinho] = novo
+                    heapq.heappush(fila, (novo, vizinho))
+        cache[objetivo] = dist
+        return dist
+
+    def h_zonas(grafo: Grafo, no: str, objetivos: frozenset[str]) -> float:
+        if grafo is not g:
+            raise ValueError("A heurística por zonas pertence ao grafo de origem.")
+        if not objetivos:
+            return 0.0
+        if versao != g.versao:
+            reconstruir()
+        limites = []
+        for objetivo in objetivos:
+            direta = escala * g.distancia_euclidiana(no, objetivo)
+            if zonas[no] == zonas[objetivo]:
+                limites.append(direta)
+                continue
+            dist = distancias_portais(objetivo)
+            via_portais = min(
+                (escala * g.distancia_euclidiana(no, p) + dist.get(p, float("inf"))
+                 for p in portais.get(zonas[no], [])),
+                default=float("inf"),
+            )
+            # Sem ligação na abstração, usar a geometria como valor finito.
+            limites.append(max(direta, via_portais) if math.isfinite(via_portais) else direta)
+        return min(limites)
+
+    return h_zonas
 
 #Auxiliares
 def _reconstruir(pais: dict[str, str | None], no: str) -> list[str]:
