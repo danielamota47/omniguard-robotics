@@ -1,18 +1,13 @@
-"""Execução repetida e comparável das configurações de simulação.
-
-Exemplo, a partir da pasta raiz do projeto:
-    python -m src.experiments --runs 30 --output results/baseline.csv
-
-As variantes recebem as mesmas sementes para permitir comparações emparelhadas.
+"""
+experiments.py: execução repetida e comparável das configurações de simulação
 """
 
 from __future__ import annotations
-
 import argparse
 import csv
+import statistics
 import time
 from pathlib import Path
-
 from .agents import PerfilIntruso
 from .graph import TipoNo, criar_grafo, criar_grafo_complexo
 from .search import (
@@ -27,7 +22,6 @@ from .search import (
     ucs,
 )
 from .simulation import Simulacao
-
 
 COLUNAS = [
     "cenario",
@@ -55,6 +49,7 @@ COLUNAS = [
     "bens_recolhidos_por_intrusos",
 ]
 
+
 COLUNAS_PROCURA = [
     "cenario",
     "estado_mapa",
@@ -70,7 +65,6 @@ COLUNAS_PROCURA = [
     "tempo_preparacao_segundos",
 ]
 
-
 def executar_experiencias(
     cenarios: list[str],
     numero_execucoes: int,
@@ -78,7 +72,6 @@ def executar_experiencias(
     estrategias: list[str] | None = None,
     reservas: list[float] | None = None,
 ) -> list[dict[str, int | float | str]]:
-    """Executa cada combinação de estratégia, reserva, cenário e semente."""
     if numero_execucoes < 1:
         raise ValueError("O número de execuções tem de ser pelo menos 1.")
     if not cenarios:
@@ -152,10 +145,7 @@ def executar_experiencias(
     return linhas
 
 
-def executar_comparacoes_procura(
-    cenarios: list[str],
-) -> list[dict[str, int | float | str | bool]]:
-    """Compara os algoritmos em mapas abertos e com um bloqueio de cada vez."""
+def executar_comparacoes_procura(cenarios: list[str],) -> list[dict[str, int | float | str | bool]]:
     linhas: list[dict[str, int | float | str | bool]] = []
     for cenario in cenarios:
         criar = criar_grafo_complexo if cenario == "complexo" else criar_grafo
@@ -264,17 +254,59 @@ def executar_comparacoes_procura(
     return linhas
 
 
-def guardar_csv(
-    linhas: list[dict[str, int | float | str | bool]],
-    destino: Path,
-    colunas: list[str] = COLUNAS,
-) -> None:
-    """Guarda os resultados em CSV compatível com folhas de cálculo."""
+def guardar_csv(linhas: list[dict[str, int | float | str | bool]],destino: Path,colunas: list[str] = COLUNAS,) -> None:
     destino.parent.mkdir(parents=True, exist_ok=True)
     with destino.open("w", encoding="utf-8-sig", newline="") as ficheiro:
         escritor = csv.DictWriter(ficheiro, fieldnames=colunas)
         escritor.writeheader()
         escritor.writerows(linhas)
+
+
+def resumir_experiencias(
+    linhas: list[dict[str, int | float | str]],
+) -> list[dict[str, str | int | float]]:
+    """Agrega médias e desvio-padrão por configuração."""
+    agrupamentos: dict[
+        tuple[str, str, float],
+        list[dict[str, int | float | str]],
+    ] = {}
+    for linha in linhas:
+        chave = (
+            str(linha["cenario"]),
+            str(linha["estrategia_coordenacao"]),
+            float(linha["reserva_autonomia"]),
+        )
+        agrupamentos.setdefault(chave, []).append(linha)
+
+    metricas = (
+        "passos",
+        "capturas",
+        "taxa_captura",
+        "fugas",
+        "taxa_fuga",
+        "bens_recolhidos",
+        "custo_operacional_modelo",
+        "distancia_percorrida",
+        "recargas",
+        "energia_recarregada",
+        "drones_sem_energia",
+    )
+    resultado: list[dict[str, str | int | float]] = []
+    for (cenario, estrategia, reserva), grupo in agrupamentos.items():
+        linha: dict[str, str | int | float] = {
+            "cenario": cenario,
+            "estrategia_coordenacao": estrategia,
+            "reserva_autonomia": reserva,
+            "executacoes": len(grupo),
+        }
+        for metrica in metricas:
+            valores = [float(item[metrica]) for item in grupo]
+            linha[f"{metrica}_media"] = statistics.fmean(valores)
+            linha[f"{metrica}_desvio_padrao"] = (
+                statistics.stdev(valores) if len(valores) > 1 else 0.0
+            )
+        resultado.append(linha)
+    return resultado
 
 
 def main() -> None:
@@ -326,6 +358,12 @@ def main() -> None:
         default=None,
         help="Caminho do CSV de saída.",
     )
+    parser.add_argument(
+        "--summary-output",
+        type=Path,
+        default=None,
+        help="CSV agregado por configuração; apenas disponível no modo simulation.",
+    )
     args = parser.parse_args()
 
     cenarios = args.cenarios or ["classico", "complexo"]
@@ -344,6 +382,11 @@ def main() -> None:
         linhas = executar_comparacoes_procura(cenarios)
         colunas = COLUNAS_PROCURA
     guardar_csv(linhas, destino, colunas)
+    if args.mode == "simulation" and args.summary_output is not None:
+        resumo = resumir_experiencias(linhas)
+        if resumo:
+            colunas_resumo = list(resumo[0])
+            guardar_csv(resumo, args.summary_output, colunas_resumo)
     print(
         f"Guardadas {len(linhas)} linhas em {destino}. "
         f"Modo: {args.mode}; cenários: {', '.join(cenarios)}."

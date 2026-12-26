@@ -178,7 +178,6 @@ def tempo_travessia(custo: float, velocidade: float) -> int:
     return max(1, math.ceil(custo / velocidade))
 
 
-#Mapa de exemplo, só para testar 
 def criar_grafo_complexo() -> Grafo:
     g = Grafo()
     definicao = [
