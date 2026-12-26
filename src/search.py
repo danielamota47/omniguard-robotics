@@ -37,14 +37,6 @@ def h_euclidiana(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
 
 
 def criar_h_alt(g: Grafo, marcos: tuple[str, ...]) -> Heuristica:
-    """Cria uma heurística ALT usando distâncias no grafo relaxado.
-
-    As distâncias são pré-calculadas com todas as arestas presentes,
-    independentemente de portas/barreiras estarem fechadas. Como esse grafo
-    relaxado só pode ter caminhos tão baratos ou mais baratos que o mapa
-    atual, os limites obtidos pela desigualdade triangular continuam
-    admissíveis quando o mapa fecha nós.
-    """
     if not marcos:
         raise ValueError("A heurística ALT precisa de pelo menos um marco.")
     for marco in marcos:
@@ -93,12 +85,6 @@ def criar_h_alt(g: Grafo, marcos: tuple[str, ...]) -> Heuristica:
 
 
 def criar_h_relaxada(g: Grafo) -> Heuristica:
-    """Cria a heurística de distância exata no grafo com todos os nós abertos.
-
-    A distância no grafo relaxado é um limite inferior para a distância no
-    mapa atual, pois fechar portas/barreiras só remove caminhos. As distâncias
-    a cada objetivo são calculadas por Dijkstra e guardadas em cache.
-    """
     adjacencias: dict[str, list[tuple[str, float]]] = {
         no.id: [] for no in g.nos()
     }
@@ -142,13 +128,6 @@ def criar_h_relaxada(g: Grafo) -> Heuristica:
 
 
 def criar_h_zonas(g: Grafo, largura: float = 4.0) -> Heuristica:
-    """Limite inferior por zonas verticais e passagens entre zonas.
-
-    Dentro de cada zona, a distância é relaxada para a distância em linha
-    reta. Entre zonas só existem ligações efetivamente transitáveis. A
-    abstração é reconstruída quando muda a versão do grafo. Pressupõe que
-    nós, posições e custos das arestas permanecem fixos após a criação.
-    """
     if largura <= 0:
         raise ValueError("A largura da zona tem de ser positiva.")
 

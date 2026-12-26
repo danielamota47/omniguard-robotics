@@ -569,9 +569,7 @@ class Simulacao:
         for _ in range(limite):
             if self.passo():
                 break
-
-        # O custo modela operação por passo decorrido, mesmo quando um drone
-        # está parado. Esta definição é mantida para não impor outro modelo.
+                
         custo = sum(
             drone.custo_operacional * self.passos
             for drone in self.drones
