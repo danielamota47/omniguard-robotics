@@ -4,13 +4,12 @@ search.py - Algoritmos de procura sobre o grafo.
 
 from __future__ import annotations
 import heapq
-import math
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Callable
 
 from .graph import Grafo
+from .heuristics import (Heuristica, h_zero, h_euclidiana, criar_h_alt, criar_h_relaxada, criar_h_zonas)
 
 @dataclass
 class Resultado:
@@ -22,205 +21,6 @@ class Resultado:
     @property
     def encontrado(self) -> bool:
         return bool(self.caminho)
-
-
-#heurística: (grafo, nó atual, conjunto de objetivos) -> estimativa do custo restante
-Heuristica = Callable[[Grafo, str, frozenset[str]], float]
-
-#Heurísticas
-def h_zero(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
-    return 0.0 #com h=0, A* reduz-se a UCS
-
-def h_euclidiana(g: Grafo, n: str, objetivos: frozenset[str]) -> float:
-    #admissível e consistente porque custo da aresta = distância euclidiana
-    return min(g.distancia_euclidiana(n, o) for o in objetivos)
-
-
-def criar_h_alt(g: Grafo, marcos: tuple[str, ...]) -> Heuristica:
-    if not marcos:
-        raise ValueError("A heurística ALT precisa de pelo menos um marco.")
-    for marco in marcos:
-        g.no(marco)
-
-    adjacencias: dict[str, list[tuple[str, float]]] = {
-        no.id: [] for no in g.nos()
-    }
-    for origem, destino, custo in g.arestas():
-        adjacencias[origem].append((destino, custo))
-        adjacencias[destino].append((origem, custo))
-
-    distancias_por_marco: dict[str, dict[str, float]] = {}
-    for marco in marcos:
-        distancias = {marco: 0.0}
-        fronteira: list[tuple[float, str]] = [(0.0, marco)]
-        while fronteira:
-            custo_atual, atual = heapq.heappop(fronteira)
-            if custo_atual != distancias.get(atual):
-                continue
-            for vizinho, custo_aresta in adjacencias[atual]:
-                novo_custo = custo_atual + custo_aresta
-                if novo_custo < distancias.get(vizinho, float("inf")):
-                    distancias[vizinho] = novo_custo
-                    heapq.heappush(fronteira, (novo_custo, vizinho))
-        distancias_por_marco[marco] = distancias
-
-    def h_alt(
-        grafo: Grafo,
-        no: str,
-        objetivos: frozenset[str],
-    ) -> float:
-        if not objetivos:
-            return 0.0
-        limites_por_objetivo = []
-        for objetivo in objetivos:
-            limites = [
-                abs(distancias[objetivo] - distancias[no])
-                for distancias in distancias_por_marco.values()
-                if objetivo in distancias and no in distancias
-            ]
-            limites_por_objetivo.append(max(limites, default=0.0))
-        return min(limites_por_objetivo, default=0.0)
-
-    return h_alt
-
-
-def criar_h_relaxada(g: Grafo) -> Heuristica:
-    adjacencias: dict[str, list[tuple[str, float]]] = {
-        no.id: [] for no in g.nos()
-    }
-    for origem, destino, custo in g.arestas():
-        adjacencias[origem].append((destino, custo))
-        adjacencias[destino].append((origem, custo))
-
-    cache: dict[str, dict[str, float]] = {}
-
-    def distancias_a(objetivo: str) -> dict[str, float]:
-        if objetivo in cache:
-            return cache[objetivo]
-        g.no(objetivo)  # valida o identificador antes de iniciar a procura
-        distancias = {objetivo: 0.0}
-        fronteira: list[tuple[float, str]] = [(0.0, objetivo)]
-        while fronteira:
-            custo_atual, atual = heapq.heappop(fronteira)
-            if custo_atual != distancias.get(atual):
-                continue
-            for vizinho, custo_aresta in adjacencias[atual]:
-                novo_custo = custo_atual + custo_aresta
-                if novo_custo < distancias.get(vizinho, float("inf")):
-                    distancias[vizinho] = novo_custo
-                    heapq.heappush(fronteira, (novo_custo, vizinho))
-        cache[objetivo] = distancias
-        return distancias
-
-    def h_relaxada(
-        grafo: Grafo,
-        no: str,
-        objetivos: frozenset[str],
-    ) -> float:
-        if not objetivos:
-            return 0.0
-        return min(
-            (distancias_a(objetivo).get(no, 0.0) for objetivo in objetivos),
-            default=0.0,
-        )
-
-    return h_relaxada
-
-
-def criar_h_zonas(g: Grafo, largura: float = 4.0) -> Heuristica:
-    if largura <= 0:
-        raise ValueError("A largura da zona tem de ser positiva.")
-
-    versao = -1
-    zonas: dict[str, int] = {}
-    portais: dict[int, list[str]] = {}
-    adj: dict[str, list[tuple[str, float]]] = {}
-    cache: dict[str, dict[str, float]] = {}
-    escala = 1.0
-
-    def reconstruir() -> None:
-        nonlocal versao, zonas, portais, adj, cache, escala
-        zonas = {no.id: math.floor(no.posicao[0] / largura) for no in g.nos()}
-        arestas = list(g.arestas())
-        # Para mapas com custos inferiores à distância geométrica, reduzir
-        # a escala mantém a distância interna como limite inferior.
-        escala = min(
-            [1.0] + [
-                custo / distancia
-                for a, b, custo in arestas
-                if (distancia := g.distancia_euclidiana(a, b)) > 0
-            ]
-        )
-        conjuntos: dict[int, set[str]] = {}
-        cruzamentos = []
-        for a, b, custo in arestas:
-            if zonas[a] == zonas[b] or not (g.transitavel(a) and g.transitavel(b)):
-                continue
-            conjuntos.setdefault(zonas[a], set()).add(a)
-            conjuntos.setdefault(zonas[b], set()).add(b)
-            cruzamentos.append((a, b, custo))
-        portais = {zona: sorted(nos) for zona, nos in conjuntos.items()}
-        adj = {no: [] for nos in portais.values() for no in nos}
-
-        def ligar(a: str, b: str, custo: float) -> None:
-            adj[a].append((b, custo))
-            adj[b].append((a, custo))
-
-        for a, b, custo in cruzamentos:
-            ligar(a, b, custo)
-        for nos in portais.values():
-            for i, a in enumerate(nos):
-                for b in nos[i + 1:]:
-                    ligar(a, b, escala * g.distancia_euclidiana(a, b))
-        cache = {}
-        versao = g.versao
-
-    def distancias_portais(objetivo: str) -> dict[str, float]:
-        if objetivo in cache:
-            return cache[objetivo]
-        # O objetivo liga-se virtualmente aos portais da sua zona.
-        dist = {
-            p: escala * g.distancia_euclidiana(objetivo, p)
-            for p in portais.get(zonas[objetivo], [])
-        }
-        fila = [(custo, p) for p, custo in dist.items()]
-        heapq.heapify(fila)
-        while fila:
-            custo, atual = heapq.heappop(fila)
-            if custo != dist.get(atual):
-                continue
-            for vizinho, peso in adj[atual]:
-                novo = custo + peso
-                if novo < dist.get(vizinho, float("inf")):
-                    dist[vizinho] = novo
-                    heapq.heappush(fila, (novo, vizinho))
-        cache[objetivo] = dist
-        return dist
-
-    def h_zonas(grafo: Grafo, no: str, objetivos: frozenset[str]) -> float:
-        if grafo is not g:
-            raise ValueError("A heurística por zonas pertence ao grafo de origem.")
-        if not objetivos:
-            return 0.0
-        if versao != g.versao:
-            reconstruir()
-        limites = []
-        for objetivo in objetivos:
-            direta = escala * g.distancia_euclidiana(no, objetivo)
-            if zonas[no] == zonas[objetivo]:
-                limites.append(direta)
-                continue
-            dist = distancias_portais(objetivo)
-            via_portais = min(
-                (escala * g.distancia_euclidiana(no, p) + dist.get(p, float("inf"))
-                 for p in portais.get(zonas[no], [])),
-                default=float("inf"),
-            )
-            # Sem ligação na abstração, usar a geometria como valor finito.
-            limites.append(max(direta, via_portais) if math.isfinite(via_portais) else direta)
-        return min(limites)
-
-    return h_zonas
 
 #Auxiliares
 def _reconstruir(pais: dict[str, str | None], no: str) -> list[str]:
@@ -241,6 +41,7 @@ def _falhou(expandidos: int, t0: float) -> Resultado:
     return Resultado([], float("inf"), expandidos, time.perf_counter() - t0)
 
 def dfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
+    """Explora em profundidade; a pilha determina a ordem de visita."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -262,6 +63,8 @@ def dfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
         if no in objetivos:
             return _resultado(g, pais, no, expandidos, t0)
 
+        # A inversão compensa a ordem LIFO da pilha e preserva a ordem
+        # de visita dos vizinhos.
         for vizinho, _ in reversed(list(g.vizinhos(no))):
             if vizinho not in visitados and vizinho not in pais:
                 pais[vizinho] = no
@@ -269,8 +72,8 @@ def dfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
 
     return _falhou(expandidos, t0)
 
-
 def bfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
+    """Explora por número de arestas, independentemente do seu custo."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -297,8 +100,8 @@ def bfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
 
     return _falhou(expandidos, t0)
 
-
 def ucs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
+    """Explora primeiro o menor custo acumulado."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -330,8 +133,10 @@ def ucs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
 
     return _falhou(expandidos, t0)
 
-
-def greedy(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana) -> Resultado:
+def greedy(
+    g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana
+    ) -> Resultado:
+    """Seleciona pela estimativa restante, sem somar o custo já percorrido."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -360,8 +165,10 @@ def greedy(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_e
 
     return _falhou(expandidos, t0)
 
-
-def a_estrela(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana) -> Resultado:
+def a_estrela(
+    g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana
+    ) -> Resultado:
+    """Procura por g(n) + h(n), permitindo reabrir nós com menor custo."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -378,6 +185,8 @@ def a_estrela(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = 
 
     while fronteira:
         _, custo, _, no = heapq.heappop(fronteira)
+        # A fila pode conter uma entrada antiga para o mesmo nó. Só a
+        # entrada com o melhor custo conhecido deve ser expandida.
         if custo != custo_melhor.get(no):
             continue
 
@@ -387,6 +196,8 @@ def a_estrela(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = 
 
         for vizinho, custo_aresta in g.vizinhos(no):
             novo_custo = custo + custo_aresta
+            # Um custo melhor volta a inserir o nó, mesmo após expansão.
+            # O contador desempata prioridades sem comparar objetos.
             if novo_custo < custo_melhor.get(vizinho, float("inf")):
                 custo_melhor[vizinho] = novo_custo
                 pais[vizinho] = no
