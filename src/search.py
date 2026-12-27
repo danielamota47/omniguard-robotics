@@ -7,9 +7,16 @@ import heapq
 import time
 from collections import deque
 from dataclasses import dataclass
+from typing import Callable
 
 from .graph import Grafo
-from .heuristics import (Heuristica, h_zero, h_euclidiana, criar_h_alt, criar_h_relaxada, criar_h_zonas)
+from .heuristics import (
+    h_zero,
+    h_euclidiana,
+    criar_h_alt,
+    criar_h_relaxada,
+    criar_h_zonas,
+)
 
 @dataclass
 class Resultado:
@@ -21,6 +28,13 @@ class Resultado:
     @property
     def encontrado(self) -> bool:
         return bool(self.caminho)
+
+
+#heurística: (grafo, nó atual, conjunto de objetivos) -> estimativa do custo restante
+Heuristica = Callable[[Grafo, str, frozenset[str]], float]
+
+#Heurísticas
+
 
 #Auxiliares
 def _reconstruir(pais: dict[str, str | None], no: str) -> list[str]:
@@ -41,7 +55,6 @@ def _falhou(expandidos: int, t0: float) -> Resultado:
     return Resultado([], float("inf"), expandidos, time.perf_counter() - t0)
 
 def dfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
-    """Explora em profundidade; a pilha determina a ordem de visita."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -63,8 +76,6 @@ def dfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
         if no in objetivos:
             return _resultado(g, pais, no, expandidos, t0)
 
-        # A inversão compensa a ordem LIFO da pilha e preserva a ordem
-        # de visita dos vizinhos.
         for vizinho, _ in reversed(list(g.vizinhos(no))):
             if vizinho not in visitados and vizinho not in pais:
                 pais[vizinho] = no
@@ -72,8 +83,8 @@ def dfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
 
     return _falhou(expandidos, t0)
 
+
 def bfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
-    """Explora por número de arestas, independentemente do seu custo."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -100,8 +111,8 @@ def bfs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
 
     return _falhou(expandidos, t0)
 
+
 def ucs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
-    """Explora primeiro o menor custo acumulado."""
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -133,10 +144,8 @@ def ucs(g: Grafo, origem: str, objetivos: frozenset[str]) -> Resultado:
 
     return _falhou(expandidos, t0)
 
-def greedy(
-    g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana
-    ) -> Resultado:
-    """Seleciona pela estimativa restante, sem somar o custo já percorrido."""
+
+def greedy(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana) -> Resultado:
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -165,10 +174,8 @@ def greedy(
 
     return _falhou(expandidos, t0)
 
-def a_estrela(
-    g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana
-    ) -> Resultado:
-    """Procura por g(n) + h(n), permitindo reabrir nós com menor custo."""
+
+def a_estrela(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = h_euclidiana) -> Resultado:
     t0 = time.perf_counter()
     if not objetivos or not g.transitavel(origem):
         return _falhou(0, t0)
@@ -185,8 +192,6 @@ def a_estrela(
 
     while fronteira:
         _, custo, _, no = heapq.heappop(fronteira)
-        # A fila pode conter uma entrada antiga para o mesmo nó. Só a
-        # entrada com o melhor custo conhecido deve ser expandida.
         if custo != custo_melhor.get(no):
             continue
 
@@ -196,8 +201,6 @@ def a_estrela(
 
         for vizinho, custo_aresta in g.vizinhos(no):
             novo_custo = custo + custo_aresta
-            # Um custo melhor volta a inserir o nó, mesmo após expansão.
-            # O contador desempata prioridades sem comparar objetos.
             if novo_custo < custo_melhor.get(vizinho, float("inf")):
                 custo_melhor[vizinho] = novo_custo
                 pais[vizinho] = no

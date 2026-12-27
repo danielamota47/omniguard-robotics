@@ -206,6 +206,11 @@ def criar_grafo_classico() -> Grafo:
     return g
 
 
+# Mantém o nome usado pelos módulos de simulação e experiências.
+def criar_grafo() -> Grafo:
+    return criar_grafo_classico()
+
+
 if __name__ == "__main__":
     g = criar_grafo()
     print("Vizinhos de C2 (tudo aberto):", [v for v, _ in g.vizinhos("C2")])
