@@ -1,18 +1,13 @@
-"""Interface gráfica Tkinter para visualizar a simulação de interceção."""
+# Interface gráfica Tkinter para visualizar a simulação de interceção.
 
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
 
-try:
-    from .agents import PerfilIntruso
-    from .graph import TipoNo
-    from .simulation import Simulacao
-except ImportError:
-    from agents import PerfilIntruso
-    from graph import TipoNo
-    from simulation import Simulacao
+from .agents import PerfilIntruso
+from .graph import TipoNo
+from .simulation import Simulacao
 
 
 class InterfaceSimulacao:
@@ -83,16 +78,10 @@ class InterfaceSimulacao:
 
         botoes = ttk.Frame(painel)
         botoes.grid(row=1, column=0, sticky="ew")
-        ttk.Button(botoes, text="Avançar 1 passo", command=self._passo).pack(
-            fill=tk.X, pady=2
-        )
-        self.botao_auto = ttk.Button(
-            botoes, text="Iniciar automático", command=self._alternar_auto
-        )
+        ttk.Button(botoes, text="Avançar 1 passo", command=self._passo).pack(fill=tk.X, pady=2)
+        self.botao_auto = ttk.Button(botoes, text="Iniciar automático", command=self._alternar_auto)
         self.botao_auto.pack(fill=tk.X, pady=2)
-        ttk.Button(botoes, text="Reiniciar", command=self._reiniciar).pack(
-            fill=tk.X, pady=2
-        )
+        ttk.Button(botoes, text="Reiniciar", command=self._reiniciar).pack(fill=tk.X, pady=2)
 
         ttk.Label(painel, text="Intervalo da animação").grid(
             row=2, column=0, sticky="w", pady=(12, 0)
@@ -189,9 +178,7 @@ class InterfaceSimulacao:
             fechado = not g.transitavel(origem) or not g.transitavel(destino)
             cor = "#d9534f" if fechado else "#8b98a5"
             estilo = (5, 3) if fechado else ()
-            self.canvas.create_line(
-                x1, y1, x2, y2, fill=cor, width=3, dash=estilo
-            )
+            self.canvas.create_line(x1, y1, x2, y2, fill=cor, width=3, dash=estilo)
             self.canvas.create_text(
                 (x1 + x2) / 2,
                 (y1 + y2) / 2 - 9,
@@ -256,9 +243,7 @@ class InterfaceSimulacao:
                 self.canvas.create_oval(
                     cx - 10, cy - 10, cx + 10, cy + 10, fill=cor, outline="white"
                 )
-                self.canvas.create_text(
-                    cx, cy, text=agente_id, fill="white", font=("", 7, "bold")
-                )
+                self.canvas.create_text(cx, cy, text=agente_id, fill="white", font=("", 7, "bold"))
 
     def _atualizar_estado(self) -> None:
         s = self.simulacao
@@ -300,11 +285,7 @@ class InterfaceSimulacao:
         terminou = self.simulacao.passo()
         self._desenhar_mapa()
         self._atualizar_estado()
-        descricao = (
-            f"Passo {self.simulacao.passos}."
-            if not terminou
-            else "Missão concluída."
-        )
+        descricao = (f"Passo {self.simulacao.passos}." if not terminou else "Missão concluída.")
         eventos = self.simulacao.eventos_ultimo_passo
         if eventos:
             descricao += " " + " | ".join(eventos)

@@ -1,44 +1,76 @@
-"""
-coordinator.py: alocação de drones aos intrusos detetados
-"""
+# coordinator.py: alocação de drones aos intrusos detetados
 
 from __future__ import annotations
 from .agents import Drone, Intruso, PerfilIntruso
+from .evasion import proximo_no_de_fuga
 from .graph import Grafo, TipoNo
-from .search import a_estrela, h_euclidiana, ucs
+from .heuristics import h_euclidiana
+from .recharge import necessita_recarga
+from .search import a_estrela, ucs
 
 class Coordenador:
-    def __init__(self, g: Grafo, drones: list[Drone], estrategia: str = "preditiva",) -> None:
+    def __init__(
+        self, g: Grafo, drones: list[Drone], estrategia: str = "preditiva",
+        evasao: bool = True, reserva_autonomia: float = 10.0,
+    ) -> None:
         if estrategia not in {"preditiva", "reativa"}:
             raise ValueError(f"Estratégia de coordenação desconhecida: {estrategia}")
         self.g = g
         self.drones = drones
         self.estrategia = estrategia
-        self.alocacoes: dict[str, str] = {}
+        self.evasao = evasao
+        self.reserva_autonomia = reserva_autonomia
 
+    # Estima a posição futura a partir do objetivo do intruso.
     def previsao(self, intruso: Intruso) -> str | None:
+        # Escolhe os objetivos de acordo com o perfil.
         objetivos = frozenset(no.id for no in self.g.nos_do_tipo(TipoNo.SAIDA))
         if intruso.perfil == PerfilIntruso.RECOLHEDOR:
             pontos = [no.id for no in self.g.nos_do_tipo(TipoNo.PONTO_INTERESSE) if no.valor > 0]
             if pontos:
                 objetivos = frozenset(pontos)
+        if self.evasao:
+            posicao = intruso.localizacao
+            drones = [drone.localizacao for drone in self.drones]
+            # Usa a mesma decisão de fuga, mantendo fixas as posições conhecidas.
+            for _ in range(2):
+                seguinte = proximo_no_de_fuga(
+                    self.g, posicao, objetivos, drones, intruso.alcance_visao
+                )
+                if seguinte == posicao:
+                    break
+                posicao = seguinte
+            return posicao
 
+        # Usa o caminho de menor custo para prever a posição.
         resultado = ucs(self.g, intruso.localizacao, objetivos)
         if not resultado.encontrado or len(resultado.caminho) < 2:
             return intruso.localizacao
         indice = min(2, len(resultado.caminho) - 1)
-        intruso.destino_previsao = resultado.caminho[indice]
-        return intruso.destino_previsao
+        return resultado.caminho[indice]
 
+    # Distribui os intrusos detetados pelos drones disponíveis.
     def atualizar(self, intrusos_detectados: list[Intruso]) -> None:
-        self.alocacoes.clear()
-        livres = [drone for drone in self.drones if drone.pode_mover()]
-        saidas = [no.id for no in self.g.nos_do_tipo(TipoNo.SAIDA)]
+        # Recomeça a distribuição com os drones disponíveis.
+        livres = [
+            drone for drone in self.drones
+            if drone.pode_mover()
+            and not necessita_recarga(self.g, drone, self.reserva_autonomia)
+        ]
+        livres = self._atribuir_intrusos(intrusos_detectados, livres)
+        self._enviar_livres_para_saidas(livres)
 
+    def _atribuir_intrusos(
+        self, intrusos_detectados: list[Intruso], livres: list[Drone]
+    ) -> list[Drone]:
+        # Escolhe um drone livre para cada intruso.
         for intruso in intrusos_detectados:
             if intruso.capturado:
                 continue
-            alvo = (self.previsao(intruso) if self.estrategia == "preditiva"else intruso.localizacao)
+            if self.estrategia == "preditiva":
+                alvo = self.previsao(intruso)
+            else:
+                alvo = intruso.localizacao
             if alvo is None:
                 alvo = intruso.localizacao
 
@@ -56,14 +88,23 @@ class Coordenador:
             if melhor[1] is not None:
                 drone = melhor[1]
                 livres.remove(drone)
-                self.alocacoes[drone.id] = intruso.localizacao
                 drone.destino = alvo
 
+        return livres
+
+    def _enviar_livres_para_saidas(self, livres: list[Drone]) -> None:
+        saidas = [no.id for no in self.g.nos_do_tipo(TipoNo.SAIDA)]
+        ocupacao = dict.fromkeys(saidas, 0)
+
+        # Equilibra os drones livres pelas saídas alcançáveis.
         for drone in livres:
-            if not saidas:
+            custos = {}
+            for saida in saidas:
+                resultado = a_estrela(self.g, drone.localizacao, frozenset({saida}), h=h_euclidiana)
+                if resultado.encontrado:
+                    custos[saida] = resultado.custo
+            if not custos:
                 continue
-            melhor_saida = min(
-                saidas,
-                key=lambda saida: a_estrela(self.g, drone.localizacao, frozenset({saida}), h=h_euclidiana).custo)
+            melhor_saida = min(custos, key=lambda saida: (ocupacao[saida], custos[saida]))
             drone.destino = melhor_saida
-            self.alocacoes[drone.id] = melhor_saida
+            ocupacao[melhor_saida] += 1

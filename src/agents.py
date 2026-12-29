@@ -1,6 +1,4 @@
-"""
-agents.py: Representação dos drones e intrusos
-"""
+# agents.py: Representação dos drones e intrusos
 
 from __future__ import annotations
 from dataclasses import dataclass
@@ -24,6 +22,7 @@ class Drone:
     versao_topologia: int = -1
     em_recarga: bool = False
 
+    # Indica se o drone tem energia e está disponível para mover-se.
     def pode_mover(self) -> bool:
         return not self.em_recarga and self.autonomia > 0
 
@@ -33,7 +32,8 @@ class Intruso:
     localizacao: str
     perfil: PerfilIntruso
     velocidade: float = 1.0
+    # Distância a que o intruso estratégico vê drones (0 desliga a evasão).
+    alcance_visao: float = 8.0
     bens_recolhidos: int = 0
     capturado: bool = False
     escapou: bool = False
-    destino_previsao: str | None = None
