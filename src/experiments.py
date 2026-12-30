@@ -16,7 +16,7 @@ def executar_experiencias(
     primeira_semente: int,
     estrategias: list[str] | None = None,
     reservas: list[float] | None = None,
-    variar_posicoes: bool = False,
+    variar_posicoes: bool = True,
     evasao: bool = True,
 ) -> list[dict[str, int | float | str]]:
     if numero_execucoes < 1:
@@ -44,7 +44,7 @@ def executar_experiencias(
                     resultado = simulacao.executar()
                     linhas.append(_linha_experiencia(
                         cenario, estrategia, reserva, semente, simulacao, resultado
-                    ))
+                    ) | {"variar_posicoes": int(variar_posicoes)})
     return linhas
 
 
@@ -138,9 +138,9 @@ def main() -> None:
         help="O intruso estratégico ignora os drones.",
     )
     parser.add_argument(
-        "--variar-posicoes",
+        "--posicoes-fixas",
         action="store_true",
-        help="Varia as posições iniciais dos intrusos com a semente.",
+        help="Não varia as posições dos intrusos com a semente.",
     )
     parser.add_argument(
         "--coordenacao",
@@ -174,7 +174,7 @@ def main() -> None:
             args.seed_start,
             estrategias=args.estrategias,
             reservas=args.reservas,
-            variar_posicoes=args.variar_posicoes,
+            variar_posicoes=not args.posicoes_fixas,
             evasao=not args.sem_evasao,
         )
         colunas = COLUNAS

@@ -57,6 +57,8 @@ def melhor_rota_a_recarga(g: Grafo, drone: Drone) -> tuple[str, float, list[str]
 def necessita_recarga(g: Grafo, drone: Drone, reserva: float) -> bool:
     atual = g.no(drone.localizacao)
     if atual.tipo == TipoNo.RECARGA and atual.disponivel:
-        return drone.autonomia < drone.autonomia_maxima
+        #numa estação o consumo até à recarga é zero, aplica-se só a reserva
+        #uma recarga já iniciada continua até a bateria ficar cheia
+        return drone.autonomia < drone.autonomia_maxima and (drone.em_recarga or drone.autonomia <= reserva)
     rota = melhor_rota_a_recarga(g, drone)
     return rota is not None and drone.autonomia <= rota[1] + reserva

@@ -1,4 +1,4 @@
-# Cria os agentes e as entradas agendadas de cada cenário.
+#cenarios.py: cria os agentes e as entradas agendadas de cada cenário.
 
 import random
 
@@ -52,7 +52,12 @@ def preparar_cenario(simulacao, g, drones, intrusos, cenario):
         ]
     # Agenda entradas adicionais no cenário complexo.
     simulacao._novos_intrusos: dict[int, list[Intruso]] = {}
-    if cenario == "complexo" and intrusos is None:
+    if cenario == "classico" and intrusos is None:
+        simulacao._novos_intrusos = {
+            5: [Intruso("I3", "C4", PerfilIntruso.RECOLHEDOR, velocidade=1.0)],
+            9: [Intruso("I4", "C3", PerfilIntruso.ESTRATEGICO, velocidade=1.5)],
+        }
+    elif cenario == "complexo" and intrusos is None:
         simulacao._novos_intrusos = {
             7: [Intruso("I5", "C10", PerfilIntruso.RECOLHEDOR, velocidade=1.2)],
             14: [Intruso("I6", "C3", PerfilIntruso.ESTRATEGICO, velocidade=1.7)],
@@ -61,10 +66,12 @@ def preparar_cenario(simulacao, g, drones, intrusos, cenario):
 
 def variar_posicoes_intrusos(simulacao, gerador: random.Random) -> None:
     # Escolhe nós transitáveis de corredor para as posições iniciais.
+    ocupados = {drone.localizacao for drone in simulacao.drones}
     candidatos = [
         no.id for no in simulacao.g.nos()
-        if no.tipo == TipoNo.CORREDOR and simulacao.g.transitavel(no.id)
+        if no.tipo == TipoNo.CORREDOR and no.id not in ocupados
     ]
-    for intruso in simulacao.intrusos:
+    agendados = [i for grupo in simulacao._novos_intrusos.values() for i in grupo]
+    for intruso in simulacao.intrusos + agendados:
         if candidatos:
             intruso.localizacao = gerador.choice(candidatos)
