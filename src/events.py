@@ -3,26 +3,31 @@
 from .graph import TipoNo
 
 # Alterações previstas em cada passo. B2 só se aplica quando existe no mapa.
+# O clássico é mais curto, por isso os eventos são mais frequentes.
 ALTERACOES_TOPOLOGIA = {
-    4: {"P1": False},
-    8: {"P1": True, "B1": False},
-    12: {"B1": True},
-    16: {"P1": False, "B2": True},
-    20: {"P1": True, "B2": False},
+    "classico": {
+        2: {"P1": False},
+        4: {"P1": True, "B1": False},
+        6: {"B1": True},
+        8: {"P1": False},
+        10: {"P1": True},
+    },
+    "complexo": {
+        4: {"P1": False},
+        8: {"P1": True, "B1": False},
+        12: {"B1": True},
+        16: {"P1": False, "B2": True},
+        20: {"P1": True, "B2": False},
+    },
 }
 ALTERACOES_RECARGA = {
-    "classico": {8: [("R1", False)], 12: [("R1", True)]},
+    "classico": {3: [("R1", False)], 7: [("R1", True)]},
     "complexo": {8: [("R1", False)], 10: [("R2", False)], 12: [("R1", True)], 15: [("R2", True)]},
 }
 
 def mudar_topologia(simulacao) -> None:
     # Consulta as alterações previstas para este passo.
-    tem_barreira_2 = any(no.id == "B2" for no in simulacao.g.nos())
-    alteracoes = {
-        no_id: estado
-        for no_id, estado in ALTERACOES_TOPOLOGIA.get(simulacao.passos, {}).items()
-        if no_id != "B2" or tem_barreira_2
-    }
+    alteracoes = ALTERACOES_TOPOLOGIA[simulacao.cenario].get(simulacao.passos, {})
     if alteracoes:
         aplicar_alteracoes_topologia(simulacao, alteracoes)
     atualizar_estacoes_recarga(simulacao)
@@ -75,6 +80,16 @@ def atualizar_estacoes_recarga(simulacao) -> None:
 
 def adicionar_intrusos_agendados(simulacao) -> None:
     for intruso in simulacao._novos_intrusos.pop(simulacao.passos, []):
+        #um intruso não pode entrar num nó onde já está um drone
+        ocupados = {drone.localizacao for drone in simulacao.drones}
+        if intruso.localizacao in ocupados:
+            livres = [
+                no.id for no in simulacao.g.nos_do_tipo(TipoNo.CORREDOR)
+                if no.id not in ocupados
+            ]
+            intruso.localizacao = max(livres, key=lambda no_id: min(
+                simulacao.g.distancia_euclidiana(no_id, posicao) for posicao in ocupados
+            ))
         simulacao.intrusos.append(intruso)
         simulacao._passos_entrada[intruso.id] = simulacao.passos
         simulacao.eventos_ultimo_passo.append(

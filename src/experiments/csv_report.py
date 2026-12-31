@@ -10,6 +10,7 @@ COLUNAS = [
     "estrategia_coordenacao",
     "reserva_autonomia",
     "evasao",
+    "variar_posicoes",
     "semente",
     "passos",
     "intrusos",
@@ -98,6 +99,8 @@ def resumir_experiencias(
             "cenario": cenario,
             "estrategia_coordenacao": estrategia,
             "reserva_autonomia": reserva,
+            "evasao": grupo[0]["evasao"],
+            "variar_posicoes": grupo[0]["variar_posicoes"],
             "executacoes": len(grupo),
         }
         for metrica in metricas:

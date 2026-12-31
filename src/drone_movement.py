@@ -3,7 +3,7 @@
 from .agents import Drone, Intruso
 from .graph import TipoNo
 from .heuristics import h_euclidiana
-from .recharge import calcular_consumo, melhor_rota_a_recarga
+from .recharge import calcular_consumo, melhor_rota_a_recarga, necessita_recarga
 from .search import a_estrela
 
 ENERGIA_CARREGADA_POR_PASSO = 5.0
@@ -51,7 +51,6 @@ def mover_drone(simulacao, drone: Drone) -> None:
     percorrer_caminho(simulacao, drone)
 
 def carregar_se_necessario(simulacao, drone: Drone) -> bool:
-    # Continua a recarga se a estação ainda estiver disponível.
     if drone.em_recarga:
         estacao = simulacao.g.no(drone.localizacao)
         if estacao.tipo == TipoNo.RECARGA and estacao.disponivel:
@@ -61,7 +60,7 @@ def carregar_se_necessario(simulacao, drone: Drone) -> bool:
 
     if drone.localizacao in {no.id for no in simulacao.g.nos_do_tipo(TipoNo.RECARGA)}:
         estacao_atual = simulacao.g.no(drone.localizacao)
-        if (estacao_atual.disponivel and drone.autonomia < drone.autonomia_maxima):
+        if estacao_atual.disponivel and necessita_recarga(simulacao.g, drone, simulacao.reserva_autonomia):
             drone.em_recarga = True
             carregar(simulacao, drone)
             return True
