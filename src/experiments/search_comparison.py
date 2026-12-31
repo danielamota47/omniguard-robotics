@@ -2,10 +2,10 @@
 
 import time
 
-from .graph import Grafo, TipoNo
-from .mapas import criar_grafo, criar_grafo_complexo
-from .heuristics import (Heuristica, criar_h_alt, criar_h_relaxada, criar_h_zonas, h_euclidiana)
-from .search import a_estrela, bfs, dfs, greedy, ucs
+from ..graph import Grafo, TipoNo
+from ..mapas import criar_grafo, criar_grafo_complexo
+from ..heuristics import (Heuristica, criar_h_alt, criar_h_relaxada, criar_h_zonas, h_euclidiana)
+from ..search import a_estrela, bfs, dfs, greedy, ucs
 
 
 # Compara cada heurística com os custos de UCS para o mesmo objetivo.

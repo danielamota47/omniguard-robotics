@@ -182,7 +182,7 @@ def a_estrela(g: Grafo, origem: str, objetivos: frozenset[str], h: Heuristica = 
     return _falhou(expandidos, t0)
 
 if __name__ == "__main__":
-    from .mapas import criar_grafo
+    from .maps import criar_grafo
 
     g = criar_grafo()
     obj = frozenset({"S1"})

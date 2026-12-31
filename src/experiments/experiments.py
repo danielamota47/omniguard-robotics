@@ -4,10 +4,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .agents import PerfilIntruso
-from .comparacao_procura import executar_comparacoes_procura
-from .relatorio_csv import COLUNAS, COLUNAS_PROCURA, guardar_csv, resumir_experiencias
-from .simulation import ResultadoSimulacao, Simulacao
+from ..agents import PerfilIntruso
+from .search_comparison import executar_comparacoes_procura
+from .csv_report import COLUNAS, COLUNAS_PROCURA, guardar_csv, resumir_experiencias
+from ..simulation import ResultadoSimulacao, Simulacao
 
 
 def executar_experiencias(

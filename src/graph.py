@@ -133,7 +133,7 @@ def tempo_travessia(custo: float, velocidade: float) -> int:
 
 
 if __name__ == "__main__":
-    from .mapas import criar_grafo
+    from .maps import criar_grafo
 
     g = criar_grafo()
     print("Vizinhos de C2 (tudo aberto):", [v for v, _ in g.vizinhos("C2")])

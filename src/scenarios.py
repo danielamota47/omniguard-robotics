@@ -4,7 +4,7 @@ import random
 
 from .agents import Drone, Intruso, PerfilIntruso
 from .graph import Grafo, TipoNo
-from .mapas import criar_grafo, criar_grafo_complexo
+from .maps import criar_grafo, criar_grafo_complexo
 
 
 # Prepara os agentes sem alterar a ordem das listas.

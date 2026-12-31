@@ -9,10 +9,10 @@ from collections import defaultdict
 from .agents import Drone, Intruso, PerfilIntruso
 from .coordinator import Coordenador
 from .graph import Grafo, TipoNo
-from .cenarios import preparar_cenario, variar_posicoes_intrusos
-from .eventos import mudar_topologia, adicionar_intrusos_agendados
-from .movimento_drones import (detetados, mover_drone)
-from .movimento_intrusos import mover_intruso
+from .scenarios import preparar_cenario, variar_posicoes_intrusos
+from .events import mudar_topologia, adicionar_intrusos_agendados
+from .drone_movement import (detetados, mover_drone)
+from .intruder_movement import mover_intruso
 
 RESERVA_AUTONOMIA_ATE_RECARGA = 10.0
 
